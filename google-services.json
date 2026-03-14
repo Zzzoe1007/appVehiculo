@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "31022565565",
+    "project_id": "asistente-para-vehiculos",
+    "storage_bucket": "asistente-para-vehiculos.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:31022565565:android:9fa97306fda0f385e9cfd4",
+        "android_client_info": {
+          "package_name": "com.urbe.appVehiculos"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA81dRoGeRlKJKZE0CU1x5xaKtgMsKsevA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
