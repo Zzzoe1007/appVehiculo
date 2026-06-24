@@ -6,35 +6,63 @@ import { LoginScreen } from '../screens/LoginScreen';
 import { DashboardScreen } from '../screens/DashboardScreen';
 import { RouteHistoryScreen } from '../screens/RouteHistoryScreen';
 import { RepostajesScreen } from '../screens/RepostajesScreen';
+import { ChatbotScreen } from '../screens/ChatbotScreen';
+import { EmergencyContactScreen } from '../screens/EmergencyContactScreen';
+import { colors } from '../theme';
 
 const Stack = createNativeStackNavigator();
 
 export function AppNavigator() {
   return (
     <NavigationContainer>
-      <Stack.Navigator initialRouteName="Login">
+      <Stack.Navigator
+        initialRouteName="Login"
+        screenOptions={{
+          headerStyle: { backgroundColor: colors.primaryDark },
+          headerTintColor: '#FFFFFF',
+          headerTitleStyle: { fontWeight: '700', fontSize: 17 },
+          headerShadowVisible: true,
+          contentStyle: { backgroundColor: colors.bg },
+          animation: 'slide_from_right',
+        }}
+      >
         <Stack.Screen
           name="Login"
           component={LoginScreen}
-          options={{ title: 'Ingresar' }}
+          options={{ headerShown: false }}
         />
         <Stack.Screen
           name="Dashboard"
           component={DashboardScreen}
-          options={{ title: 'Dashboard' }}
+          options={{ title: 'Monitoreo en vivo', headerBackVisible: false }}
         />
         <Stack.Screen
           name="RouteHistory"
           component={RouteHistoryScreen}
-          options={{ title: 'Historial' }}
+          options={{ title: 'Historial de recorridos' }}
         />
         <Stack.Screen
           name="Repostajes"
           component={RepostajesScreen}
-          options={{ title: 'Gastos' }}
+          options={{ title: 'Combustible y gastos' }}
+        />
+        <Stack.Screen
+          name="Chatbot"
+          component={ChatbotScreen}
+          options={{
+            title: 'VehiBot — Asistente',
+            headerStyle: { backgroundColor: colors.primaryDark },
+          }}
+        />
+        <Stack.Screen
+          name="EmergencyContact"
+          component={EmergencyContactScreen}
+          options={{
+            title: 'Contacto de emergencia',
+            headerStyle: { backgroundColor: '#B91C1C' },
+          }}
         />
       </Stack.Navigator>
     </NavigationContainer>
   );
 }
-

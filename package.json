@@ -9,6 +9,8 @@
     "web": "expo start --web"
   },
   "dependencies": {
+    "@google/genai": "^2.8.0",
+    "@react-native-async-storage/async-storage": "^2.2.0",
     "@react-native-community/datetimepicker": "8.6.0",
     "@react-native-community/slider": "5.1.2",
     "@react-native-firebase/app": "^23.8.8",
@@ -21,6 +23,7 @@
     "expo-dev-client": "~55.0.16",
     "expo-notifications": "~55.0.22",
     "expo-status-bar": "~55.0.4",
+    "firebase-admin": "^13.10.0",
     "geolib": "^3.3.14",
     "nativewind": "^4.2.3",
     "react": "19.2.0",

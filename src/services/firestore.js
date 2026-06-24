@@ -15,6 +15,41 @@ export async function findUsuarioByCedulaPassword({ cedula, password }) {
 
 const TS_FIELDS = ['timestamp', 'createdAt', 'fecha'];
 
+function timestampMs(doc, field) {
+  const f = doc[field];
+  if (f?.toDate) return f.toDate().getTime();
+  if (f?.seconds) return f.seconds * 1000;
+  return null;
+}
+
+function docTimestampMs(doc) {
+  for (const field of TS_FIELDS) {
+    const ms = timestampMs(doc, field);
+    if (ms != null) return { ms, field };
+  }
+  return null;
+}
+
+/** Sin índice compuesto: trae todo por vehiculo_id y filtra por día en memoria. */
+async function fetchTelemetriaPointsByDateInMemory(vehiculoId, start, end) {
+  const qs = await firestore()
+    .collection('telemetria')
+    .where('vehiculo_id', '==', vehiculoId)
+    .get();
+
+  const startMs = start.getTime();
+  const endMs = end.getTime();
+
+  return qs.docs
+    .map((d) => ({ id: d.id, ...d.data() }))
+    .map((doc) => {
+      const ts = docTimestampMs(doc);
+      return ts ? { ...doc, __tsMs: ts.ms, __tsField: ts.field } : null;
+    })
+    .filter((doc) => doc && doc.__tsMs >= startMs && doc.__tsMs <= endMs)
+    .sort((a, b) => a.__tsMs - b.__tsMs);
+}
+
 async function queryLatestTelemetria(vehiculoId) {
   for (const field of TS_FIELDS) {
     try {
@@ -126,5 +161,19 @@ export async function fetchTelemetriaPointsByDate({
       console.warn(`historial ${field}`, e.message);
     }
   }
-  return [];
+
+  // Fallback: misma estrategia que repostajes (evita índice vehiculo_id + timestamp).
+  const fallback = await fetchTelemetriaPointsByDateInMemory(vehiculoId, start, end);
+  if (fallback.length > 0) {
+    console.warn('historial: usando filtro en memoria (crea índice compuesto para mejor rendimiento)');
+  }
+  return fallback;
+}
+
+/** Cortacorriente: actualiza motorEncendido en el doc de telemetria (LilyGO lee Firestore). */
+export async function setMotorEncendido(telemetriaDocId, encendido) {
+  await firestore()
+    .collection('telemetria')
+    .doc(telemetriaDocId)
+    .update({ motorEncendido: !!encendido });
 }

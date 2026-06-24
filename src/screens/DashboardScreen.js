@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
-  Button,
+  Linking,
   Pressable,
   SafeAreaView,
   ScrollView,
@@ -11,18 +11,18 @@ import {
 } from 'react-native';
 import MapView, { Circle, Marker } from 'react-native-maps';
 import Slider from '@react-native-community/slider';
-import * as Notifications from 'expo-notifications';
 
 import { AlertBanner } from '../components/AlertBanner';
 import { LoadingSpinner } from '../components/LoadingSpinner';
-import { listenTelemetriaByVehiculoId } from '../services/firestore';
-import { distanceMeters } from '../services/geofence';
+import { notifyGeofenceAlert, setupNotifications } from '../notifications/setup';
 import {
-  getMantenimientoAviso,
-  listenVehiculoConfig,
-  setMotorActivo,
-} from '../services/vehiculo';
-import { colors, spacing } from '../theme';
+  listenTelemetriaByVehiculoId,
+  setMotorEncendido,
+} from '../services/firestore';
+import { distanceMeters } from '../services/geofence';
+import { loadEmergencyContact } from '../services/emergencyContact';
+import { getKilometrajeTotal, getMantenimientoAviso, listenVehiculoConfig } from '../services/vehiculo';
+import { colors, radius, shadow, spacing, typography } from '../theme';
 
 function parseUbicacion(ubicacionStr) {
   if (!ubicacionStr || typeof ubicacionStr !== 'string') return null;
@@ -34,91 +34,83 @@ function parseUbicacion(ubicacionStr) {
   return { latitude: lat, longitude: lon };
 }
 
+function StatCard({ icon, label, value, valueColor, small }) {
+  return (
+    <View style={statStyles.card}>
+      <Text style={statStyles.icon}>{icon}</Text>
+      <Text style={statStyles.label}>{label}</Text>
+      <Text style={[statStyles.value, valueColor && { color: valueColor }, small && statStyles.small]}>
+        {value}
+      </Text>
+    </View>
+  );
+}
+const statStyles = StyleSheet.create({
+  card:  { flex: 1, backgroundColor: colors.card, borderRadius: radius.lg, padding: 12, alignItems: 'center', ...shadow.sm },
+  icon:  { fontSize: 22, marginBottom: 4 },
+  label: { fontSize: 10, color: colors.muted, fontWeight: '500', textTransform: 'uppercase', letterSpacing: 0.5 },
+  value: { fontSize: 16, fontWeight: '700', color: colors.text, marginTop: 3, textAlign: 'center' },
+  small: { fontSize: 13 },
+});
+
 export function DashboardScreen({ route, navigation }) {
   const { vehiculoId } = route.params ?? {};
-  const mapRef = useRef(null);
-  const lastOutsideRef = useRef(false);
+  const mapRef           = useRef(null);
+  const lastOutsideRef   = useRef(false);
+  const lastNotifyAtRef  = useRef(0);
 
-  const [loading, setLoading] = useState(true);
+  const [loading,    setLoading]    = useState(true);
   const [telemetria, setTelemetria] = useState(null);
-  const [vehiculo, setVehiculo] = useState(null);
-  const [cutting, setCutting] = useState(false);
+  const [vehiculo,   setVehiculo]   = useState(null);
+  const [cutting,    setCutting]    = useState(false);
 
-  const [center, setCenter] = useState(null);
-  const [radiusM, setRadiusM] = useState(200);
-  const [setCenterMode, setSetCenterMode] = useState(false);
-  const [geofenceOpen, setGeofenceOpen] = useState(false);
+  const [center,         setCenter]         = useState(null);
+  const [radiusM,        setRadiusM]        = useState(200);
+  const [setCenterMode,  setSetCenterMode]  = useState(false);
+  const [geofenceOpen,   setGeofenceOpen]   = useState(false);
+  const [isOutside,      setIsOutside]      = useState(false);
+  const [distanceM,      setDistanceM]      = useState(null);
 
-  const [isOutside, setIsOutside] = useState(false);
-  const [distanceM, setDistanceM] = useState(null);
+  const [emergencyContact, setEmergencyContact] = useState(null);
 
-  const coords = useMemo(
-    () => parseUbicacion(telemetria?.ubicacion),
-    [telemetria?.ubicacion]
-  );
+  const coords       = useMemo(() => parseUbicacion(telemetria?.ubicacion), [telemetria?.ubicacion]);
+  const motorOn      = telemetria?.motorEncendido !== false;
+  const avisoAceite  = useMemo(() => getMantenimientoAviso(vehiculo), [vehiculo]);
+  const kmTotal      = useMemo(() => getKilometrajeTotal(vehiculo), [vehiculo]);
+  const velocidad    = Number.isFinite(Number(telemetria?.velocidad)) ? Number(telemetria.velocidad) : null;
 
-  const motorActivo = vehiculo?.motor_activo !== false;
-
-  const avisoAceite = useMemo(() => getMantenimientoAviso(vehiculo), [vehiculo]);
-
-  useEffect(() => {
-    (async () => {
-      try {
-        await Notifications.setNotificationChannelAsync('geofence', {
-          name: 'Geocercas',
-          importance: Notifications.AndroidImportance.HIGH,
-        });
-        await Notifications.requestPermissionsAsync();
-      } catch (e) {
-        console.warn('Notifications init failed', e);
-      }
-    })();
-  }, []);
+  // Cargar notificaciones y contacto de emergencia
+  useEffect(() => { setupNotifications(); }, []);
 
   useEffect(() => {
-    if (!vehiculoId) {
-      Alert.alert('Error', 'No se recibió vehiculoId.');
-      return;
-    }
+    const load = () => loadEmergencyContact().then(setEmergencyContact);
+    load();
+    return navigation.addListener('focus', load);
+  }, [navigation]);
 
+  // Telemetría y config del vehículo
+  useEffect(() => {
+    if (!vehiculoId) { Alert.alert('Error', 'No se recibió vehiculoId.'); return; }
     setLoading(true);
     const unsubTel = listenTelemetriaByVehiculoId(
       vehiculoId,
-      (data) => {
-        setTelemetria(data);
-        setLoading(false);
-      },
-      (err) => {
-        console.error(err);
-        Alert.alert('Error', 'No se pudo leer telemetría en tiempo real.');
-        setLoading(false);
-      }
+      (d) => { setTelemetria(d); setLoading(false); },
+      (e) => { console.error(e); Alert.alert('Error', 'No se pudo leer telemetría.'); setLoading(false); }
     );
-
-    const unsubVeh = listenVehiculoConfig(
-      vehiculoId,
-      setVehiculo,
-      (e) => console.error(e)
-    );
-
-    return () => {
-      unsubTel();
-      unsubVeh();
-    };
+    const unsubVeh = listenVehiculoConfig(vehiculoId, setVehiculo, console.error);
+    return () => { unsubTel(); unsubVeh(); };
   }, [vehiculoId]);
 
+  // Centrar mapa cuando llegan coordenadas
   useEffect(() => {
     if (!coords || !mapRef.current) return;
-    mapRef.current.animateToRegion(
-      { ...coords, latitudeDelta: 0.008, longitudeDelta: 0.008 },
-      400
-    );
+    mapRef.current.animateToRegion({ ...coords, latitudeDelta: 0.008, longitudeDelta: 0.008 }, 400);
   }, [coords?.latitude, coords?.longitude]);
 
-  useEffect(() => {
-    if (!center && coords) setCenter(coords);
-  }, [center, coords]);
+  // Inicializar centro de la geocerca
+  useEffect(() => { if (!center && coords) setCenter(coords); }, [center, coords]);
 
+  // Evaluar geocerca
   useEffect(() => {
     if (!coords || !center) return;
     const d = distanceMeters(coords, center);
@@ -126,16 +118,13 @@ export function DashboardScreen({ route, navigation }) {
     const outside = d > radiusM;
     setDistanceM(d);
     setIsOutside(outside);
-
-    if (!lastOutsideRef.current && outside) {
-      Notifications.scheduleNotificationAsync({
-        content: {
-          title: 'Alerta de geocerca',
-          body: 'El vehículo salió del perímetro seguro.',
-          sound: 'default',
-        },
-        trigger: null,
-      }).catch(() => {});
+    const now = Date.now();
+    if (outside && (!lastOutsideRef.current || now - lastNotifyAtRef.current > 120000)) {
+      lastNotifyAtRef.current = now;
+      notifyGeofenceAlert({
+        title: 'Vehículo fuera de geocerca',
+        body:  `A ${Math.round(d)} m del centro (radio ${Math.round(radiusM)} m).`,
+      });
     }
     lastOutsideRef.current = outside;
   }, [coords, center, radiusM]);
@@ -143,37 +132,23 @@ export function DashboardScreen({ route, navigation }) {
   const handleMapPress = (e) => {
     if (!setCenterMode) return;
     const { coordinate } = e.nativeEvent;
-    if (coordinate) {
-      setCenter(coordinate);
-      setSetCenterMode(false);
-    }
+    if (coordinate) { setCenter(coordinate); setSetCenterMode(false); }
   };
 
-  const handleCortarCorriente = async () => {
-    if (!vehiculoId) return;
-    if (!motorActivo) {
-      Alert.alert('Motor', 'El motor ya está apagado (motor_activo = false).');
-      return;
-    }
+  const handleCortarCorriente = () => {
+    if (!telemetria?.id) { Alert.alert('Sin telemetría', 'No hay documento en la colección telemetria.'); return; }
+    if (!motorOn) return;
     Alert.alert(
-      'Cortar corriente',
-      '¿Apagar el motor? Se actualizará motor_activo en Firestore.',
+      '⚡ Cortar corriente',
+      '¿Confirmas apagar el motor remotamente?',
       [
         { text: 'Cancelar', style: 'cancel' },
         {
-          text: 'Apagar',
-          style: 'destructive',
+          text: 'Sí, apagar', style: 'destructive',
           onPress: async () => {
-            try {
-              setCutting(true);
-              await setMotorActivo(vehiculoId, false);
-              Alert.alert('OK', 'motor_activo = false. La LilyGO debe activar el relé.');
-            } catch (e) {
-              console.error(e);
-              Alert.alert('Error', 'No se pudo actualizar el vehículo.');
-            } finally {
-              setCutting(false);
-            }
+            try { setCutting(true); await setMotorEncendido(telemetria.id, false); }
+            catch (e) { console.error(e); Alert.alert('Error', 'No se pudo actualizar telemetria.'); }
+            finally { setCutting(false); }
           },
         },
       ]
@@ -181,237 +156,329 @@ export function DashboardScreen({ route, navigation }) {
   };
 
   const handleRestaurar = async () => {
-    try {
-      setCutting(true);
-      await setMotorActivo(vehiculoId, true);
-    } catch (e) {
-      console.error(e);
-      Alert.alert('Error', 'No se pudo restaurar motor_activo.');
-    } finally {
-      setCutting(false);
-    }
+    if (!telemetria?.id) return;
+    try { setCutting(true); await setMotorEncendido(telemetria.id, true); }
+    catch (e) { console.error(e); Alert.alert('Error', 'No se pudo restaurar motorEncendido.'); }
+    finally { setCutting(false); }
   };
 
-  if (loading) return <LoadingSpinner />;
+  // ── SOS ──────────────────────────────────────────────────────────────────
+  const handleSOS = () => {
+    if (!emergencyContact?.phone) {
+      Alert.alert(
+        '⚠️ Sin contacto configurado',
+        '¿Deseas configurar un contacto de emergencia ahora?',
+        [
+          { text: 'Cancelar', style: 'cancel' },
+          { text: 'Configurar', onPress: () => navigation.navigate('EmergencyContact') },
+        ]
+      );
+      return;
+    }
+    Alert.alert(
+      '🚨 SOS — Emergencia',
+      `¿Llamar a ${emergencyContact.name || emergencyContact.phone}?\n${emergencyContact.phone}`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        { text: '📞 LLAMAR', style: 'destructive', onPress: () => Linking.openURL(`tel:${emergencyContact.phone}`) },
+      ]
+    );
+  };
 
-  const velocidad = Number.isFinite(Number(telemetria?.velocidad))
-    ? Number(telemetria.velocidad)
-    : null;
+  if (loading) return <LoadingSpinner message="Conectando telemetría…" />;
+
+  const marca        = vehiculo?.marca  ?? '';
+  const modelo       = vehiculo?.modelo ?? '';
+  const placa        = vehiculo?.placa  ?? vehiculoId ?? '';
+  const vehiculoLabel = marca && modelo ? `${marca} ${modelo}` : placa;
 
   return (
     <SafeAreaView style={styles.safe}>
-      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-        <Text style={styles.h1}>Monitoreo en vivo</Text>
-        <Text style={styles.sub}>Vehículo: {vehiculoId}</Text>
+      {/* ── Contenido principal scrollable ── */}
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        {/* ── Header del vehículo ── */}
+        <View style={styles.vehicleHeader}>
+          <View>
+            <Text style={styles.vehicleName}>{vehiculoLabel}</Text>
+            <Text style={styles.vehiclePlaca}>🪪 {placa}</Text>
+          </View>
+          <View style={[styles.badge, { backgroundColor: motorOn ? colors.successLight : colors.dangerLight }]}>
+            <View style={[styles.dot, { backgroundColor: motorOn ? colors.success : colors.danger }]} />
+            <Text style={[styles.badgeText, { color: motorOn ? colors.success : colors.danger }]}>
+              {motorOn ? 'Motor ON' : 'Motor OFF'}
+            </Text>
+          </View>
+        </View>
 
-        {avisoAceite ? (
-          <AlertBanner title="Mantenimiento" message={avisoAceite} />
-        ) : null}
-
-        {isOutside ? (
+        {/* ── Alertas ── */}
+        {avisoAceite ? <AlertBanner title="Mantenimiento preventivo" message={avisoAceite} variant="warn" /> : null}
+        {isOutside   ? (
           <AlertBanner
             variant="danger"
-            title="Fuera de geocerca"
-            message={`El vehículo está a ${Math.round(distanceM ?? 0)} m del centro (radio ${Math.round(radiusM)} m).`}
+            title="Vehículo fuera de geocerca"
+            message={`Distancia al centro: ${Math.round(distanceM ?? 0)} m · Límite: ${Math.round(radiusM)} m`}
           />
         ) : null}
 
-        <View style={styles.mapBox}>
+        {/* ── Mapa ── */}
+        <View style={styles.mapContainer}>
           <MapView
             ref={mapRef}
             style={StyleSheet.absoluteFill}
             onPress={handleMapPress}
             initialRegion={{
-              latitude: coords?.latitude ?? 10.48,
-              longitude: coords?.longitude ?? -66.9,
-              latitudeDelta: 0.05,
-              longitudeDelta: 0.05,
+              latitude:  coords?.latitude  ?? 10.6666,
+              longitude: coords?.longitude ?? -71.6124,
+              latitudeDelta:  0.012,
+              longitudeDelta: 0.012,
             }}
+            showsCompass
+            showsScale
           >
             {coords ? (
-              <Marker coordinate={coords} title="Vehículo" pinColor="#c62828" />
+              <Marker coordinate={coords} title="Tu vehículo">
+                <View style={styles.carMarker}><Text style={styles.carMarkerTxt}>🚗</Text></View>
+              </Marker>
             ) : null}
             {center ? (
               <>
-                <Marker coordinate={center} title="Centro geocerca" pinColor={colors.primary} />
+                <Marker coordinate={center} title="Centro geocerca">
+                  <View style={styles.centerMarker}><View style={styles.centerMarkerInner} /></View>
+                </Marker>
                 <Circle
                   center={center}
                   radius={radiusM}
-                  strokeWidth={2}
+                  strokeWidth={2.5}
                   strokeColor={isOutside ? colors.danger : colors.primary}
-                  fillColor={
-                    isOutside ? 'rgba(198,40,40,0.15)' : 'rgba(30,90,158,0.12)'
-                  }
+                  fillColor={isOutside ? 'rgba(220,38,38,0.10)' : 'rgba(26,86,219,0.08)'}
                 />
               </>
             ) : null}
           </MapView>
+
           {setCenterMode ? (
-            <View style={styles.mapHint}>
-              <Text style={styles.mapHintText}>Toca el mapa para fijar el centro</Text>
+            <View style={styles.mapHint}><Text style={styles.mapHintTxt}>📍 Toca el mapa para fijar el centro</Text></View>
+          ) : null}
+
+          {coords ? (
+            <View style={styles.coordsBubble}>
+              <Text style={styles.coordsTxt}>{coords.latitude.toFixed(5)}, {coords.longitude.toFixed(5)}</Text>
             </View>
           ) : null}
         </View>
 
-        <View style={styles.row}>
-          <View style={styles.statCard}>
-            <Text style={styles.statLabel}>Velocidad</Text>
-            <Text style={styles.statValue}>
-              {velocidad === null ? '—' : `${velocidad} km/h`}
-            </Text>
-          </View>
-          <View style={styles.statCard}>
-            <Text style={styles.statLabel}>Motor</Text>
-            <Text
-              style={[
-                styles.statValue,
-                { color: motorActivo ? colors.success : colors.danger },
-              ]}
-            >
-              {motorActivo ? 'Activo' : 'Cortado'}
-            </Text>
-          </View>
-          <View style={styles.statCard}>
-            <Text style={styles.statLabel}>Geocerca</Text>
-            <Text
-              style={[
-                styles.statValue,
-                { color: isOutside ? colors.danger : colors.success },
-              ]}
-            >
-              {isOutside ? 'Fuera' : 'Dentro'}
-            </Text>
-          </View>
+        {/* ── Tarjetas de estado ── */}
+        <View style={styles.statsRow}>
+          <StatCard icon="⚡" label="Velocidad"
+            value={velocidad === null ? '—' : `${velocidad} km/h`}
+            valueColor={velocidad && velocidad > 80 ? colors.warn : colors.primary} />
+          <StatCard icon="🔧" label="Motor"
+            value={motorOn ? 'Encendido' : 'Cortado'}
+            valueColor={motorOn ? colors.success : colors.danger} small />
+          <StatCard icon="📍" label="Geocerca"
+            value={isOutside ? 'Fuera' : 'Dentro'}
+            valueColor={isOutside ? colors.danger : colors.success} />
+          {kmTotal !== null ? (
+            <StatCard icon="🛣️" label="Odómetro" value={`${kmTotal.toLocaleString()} km`} small />
+          ) : null}
         </View>
 
-        <Pressable
-          style={styles.sectionHead}
-          onPress={() => setGeofenceOpen((v) => !v)}
-        >
-          <Text style={styles.sectionTitle}>Configurar geocerca</Text>
+        {/* ── Geocerca colapsable ── */}
+        <Pressable style={styles.sectionHead} onPress={() => setGeofenceOpen((v) => !v)}>
+          <View style={styles.sectionHeadLeft}>
+            <Text style={styles.sectionIcon}>🛡️</Text>
+            <Text style={styles.sectionTitle}>Configurar geocerca</Text>
+          </View>
           <Text style={styles.sectionToggle}>{geofenceOpen ? '▲' : '▼'}</Text>
         </Pressable>
 
         {geofenceOpen ? (
           <View style={styles.panel}>
-            <Text style={styles.label}>Radio seguro: {Math.round(radiusM)} m</Text>
+            <View style={styles.panelRow}>
+              <Text style={styles.panelLabel}>Radio de seguridad</Text>
+              <View style={styles.radiusBadge}><Text style={styles.radiusBadgeTxt}>{Math.round(radiusM)} m</Text></View>
+            </View>
             <Slider
-              value={radiusM}
-              minimumValue={50}
-              maximumValue={3000}
-              step={50}
+              value={radiusM} minimumValue={50} maximumValue={3000} step={50}
               onValueChange={setRadiusM}
-              minimumTrackTintColor={colors.primary}
+              minimumTrackTintColor={colors.primary} maximumTrackTintColor={colors.border}
+              thumbTintColor={colors.primary} style={{ marginVertical: 8 }}
             />
-            <Button
-              title={setCenterMode ? 'Cancelar' : 'Definir centro en el mapa'}
-              onPress={() => setSetCenterMode((v) => !v)}
-            />
-            <Text style={styles.hint}>
-              Distancia al centro: {distanceM === null ? '—' : `${Math.round(distanceM)} m`}
-            </Text>
+            <View style={styles.sliderLabels}>
+              <Text style={styles.sliderLabel}>50 m</Text>
+              <Text style={styles.sliderLabel}>3000 m</Text>
+            </View>
+            <Pressable style={({ pressed }) => [styles.outlineBtn, pressed && { opacity: 0.7 }]}
+              onPress={() => setSetCenterMode((v) => !v)}>
+              <Text style={styles.outlineBtnTxt}>{setCenterMode ? '✕  Cancelar' : '📌  Definir centro en el mapa'}</Text>
+            </Pressable>
+            {distanceM !== null ? (
+              <View style={styles.distanceRow}>
+                <Text style={styles.distanceLabel}>Distancia al centro:</Text>
+                <Text style={[styles.distanceValue, { color: isOutside ? colors.danger : colors.success }]}>
+                  {Math.round(distanceM)} m
+                </Text>
+              </View>
+            ) : null}
           </View>
         ) : null}
 
-        <View style={styles.actions}>
-          {motorActivo ? (
-            <Pressable
-              style={[styles.btnDanger, cutting && styles.btnDisabled]}
-              onPress={handleCortarCorriente}
-              disabled={cutting}
-            >
-              <Text style={styles.btnDangerText}>
-                {cutting ? 'Enviando…' : 'Cortar corriente'}
-              </Text>
+        {/* ── Acciones de control ── */}
+        <View style={styles.actionsSection}>
+          <Text style={styles.actionsTitle}>Control del vehículo</Text>
+          <View style={styles.actionGrid}>
+            {motorOn ? (
+              <Pressable style={({ pressed }) => [styles.actionBtn, styles.btnDanger, (cutting || pressed) && styles.btnPressed]}
+                onPress={handleCortarCorriente} disabled={cutting}>
+                <Text style={styles.actionIcon}>⚡</Text>
+                <Text style={styles.actionLabel}>Cortar corriente</Text>
+                <Text style={styles.actionSub}>{cutting ? 'Enviando…' : 'Apagar motor'}</Text>
+              </Pressable>
+            ) : (
+              <Pressable style={({ pressed }) => [styles.actionBtn, styles.btnSuccess, (cutting || pressed) && styles.btnPressed]}
+                onPress={handleRestaurar} disabled={cutting}>
+                <Text style={styles.actionIcon}>✅</Text>
+                <Text style={styles.actionLabel}>Restaurar motor</Text>
+                <Text style={styles.actionSub}>{cutting ? 'Enviando…' : 'Reactivar sistema'}</Text>
+              </Pressable>
+            )}
+
+            <Pressable style={({ pressed }) => [styles.actionBtn, styles.btnPrimary, pressed && styles.btnPressed]}
+              onPress={() => navigation.navigate('RouteHistory', { vehiculoId })}>
+              <Text style={styles.actionIcon}>🗺️</Text>
+              <Text style={styles.actionLabel}>Historial</Text>
+              <Text style={styles.actionSub}>Ver recorridos</Text>
             </Pressable>
-          ) : (
-            <Pressable style={styles.btnOk} onPress={handleRestaurar} disabled={cutting}>
-              <Text style={styles.btnOkText}>Restaurar motor (motor_activo = true)</Text>
+
+            <Pressable style={({ pressed }) => [styles.actionBtn, styles.btnCyan, pressed && styles.btnPressed]}
+              onPress={() => navigation.navigate('Repostajes', { vehiculoId })}>
+              <Text style={styles.actionIcon}>⛽</Text>
+              <Text style={styles.actionLabel}>Combustible</Text>
+              <Text style={styles.actionSub}>Gastos y consumo</Text>
             </Pressable>
-          )}
-          <Button
-            title="Historial de recorridos"
-            onPress={() => navigation.navigate('RouteHistory', { vehiculoId })}
-          />
-          <Button
-            title="Combustible y mantenimiento"
-            onPress={() => navigation.navigate('Repostajes', { vehiculoId })}
-          />
+
+            <Pressable style={({ pressed }) => [styles.actionBtn, styles.btnPurple, pressed && styles.btnPressed]}
+              onPress={() => navigation.navigate('Chatbot')}>
+              <Text style={styles.actionIcon}>🤖</Text>
+              <Text style={styles.actionLabel}>VehiBot</Text>
+              <Text style={styles.actionSub}>Asistente IA</Text>
+            </Pressable>
+
+            <Pressable style={({ pressed }) => [styles.actionBtn, styles.btnGray, pressed && styles.btnPressed]}
+              onPress={() => navigation.navigate('EmergencyContact')}>
+              <Text style={styles.actionIcon}>⚙️</Text>
+              <Text style={styles.actionLabel}>Emergencia</Text>
+              <Text style={styles.actionSub}>{emergencyContact?.name ?? 'Configurar'}</Text>
+            </Pressable>
+          </View>
         </View>
+
+        {/* Espaciado inferior para que el FAB no tape contenido */}
+        <View style={{ height: 80 }} />
       </ScrollView>
+
+      {/* ══════════════════════════════════════════════════════════════
+          ── Botón SOS flotante en esquina inferior derecha ────────────
+          ══════════════════════════════════════════════════════════════ */}
+      <Pressable
+        style={({ pressed }) => [styles.sosFab, pressed && styles.sosFabPressed]}
+        onPress={handleSOS}
+        onLongPress={handleSOS}
+        delayLongPress={300}
+      >
+        <Text style={styles.sosFabIcon}>📞</Text>
+        <Text style={styles.sosFabLabel}>SOS</Text>
+      </Pressable>
     </SafeAreaView>
   );
 }
 
+// ─── Estilos ─────────────────────────────────────────────────────────────────
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.bg },
+  safe:   { flex: 1, backgroundColor: colors.bg },
   scroll: { padding: spacing.lg, paddingBottom: 32 },
-  h1: { fontSize: 22, fontWeight: '700', color: colors.text },
-  sub: { color: colors.muted, marginBottom: spacing.md },
-  mapBox: {
-    height: 260,
-    borderRadius: 14,
-    overflow: 'hidden',
-    backgroundColor: '#ddd',
-    marginBottom: spacing.md,
-  },
-  mapHint: {
+
+  vehicleHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing.md },
+  vehicleName:   { ...typography.h2, color: colors.text },
+  vehiclePlaca:  { ...typography.label, color: colors.muted, marginTop: 2 },
+  badge:    { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.pill, gap: 6 },
+  dot:      { width: 8, height: 8, borderRadius: 4 },
+  badgeText:{ fontSize: 13, fontWeight: '600' },
+
+  mapContainer: { height: 280, borderRadius: radius.xl, overflow: 'hidden', backgroundColor: '#CBD5E1', marginBottom: spacing.md, ...shadow.md },
+  carMarker:    { backgroundColor: colors.card, borderRadius: 20, padding: 4, borderWidth: 2, borderColor: colors.primary, ...shadow.sm },
+  carMarkerTxt: { fontSize: 20 },
+  centerMarker: { width: 20, height: 20, borderRadius: 10, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center', borderWidth: 3, borderColor: '#fff', ...shadow.sm },
+  centerMarkerInner: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#fff' },
+  mapHint:   { position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: 'rgba(18,57,163,0.92)', paddingVertical: 10, paddingHorizontal: 16 },
+  mapHintTxt:{ color: '#fff', textAlign: 'center', fontSize: 13, fontWeight: '500' },
+  coordsBubble: { position: 'absolute', top: 10, right: 10, backgroundColor: 'rgba(0,0,0,0.55)', paddingHorizontal: 10, paddingVertical: 5, borderRadius: radius.pill },
+  coordsTxt:    { color: '#fff', fontSize: 10, fontWeight: '500' },
+
+  statsRow: { flexDirection: 'row', gap: 8, marginBottom: spacing.md },
+
+  sectionHead:     { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: colors.card, padding: spacing.md, borderRadius: radius.lg, marginBottom: spacing.sm, ...shadow.sm },
+  sectionHeadLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  sectionIcon:     { fontSize: 18 },
+  sectionTitle:    { ...typography.h3, color: colors.text },
+  sectionToggle:   { color: colors.muted, fontSize: 12 },
+
+  panel:      { backgroundColor: colors.card, padding: spacing.lg, borderRadius: radius.lg, marginBottom: spacing.md, ...shadow.sm },
+  panelRow:   { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  panelLabel: { ...typography.label, color: colors.muted },
+  radiusBadge:    { backgroundColor: colors.primaryLight, paddingHorizontal: 12, paddingVertical: 4, borderRadius: radius.pill },
+  radiusBadgeTxt: { color: colors.primary, fontWeight: '700', fontSize: 14 },
+  sliderLabels:   { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 },
+  sliderLabel:    { ...typography.small, color: colors.subtle },
+  outlineBtn:     { borderWidth: 1.5, borderColor: colors.primary, borderRadius: radius.md, paddingVertical: 10, alignItems: 'center', marginBottom: 10 },
+  outlineBtnTxt:  { color: colors.primary, fontWeight: '600', fontSize: 14 },
+  distanceRow:    { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: colors.bg, padding: 10, borderRadius: radius.sm },
+  distanceLabel:  { ...typography.caption, color: colors.muted },
+  distanceValue:  { fontWeight: '700', fontSize: 16 },
+
+  actionsSection: { marginTop: spacing.sm },
+  actionsTitle:   { ...typography.label, color: colors.muted, marginBottom: 10, textTransform: 'uppercase', letterSpacing: 0.5 },
+  actionGrid:     { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  actionBtn:      { flex: 1, minWidth: '45%', borderRadius: radius.lg, padding: 16, alignItems: 'center', ...shadow.sm },
+  btnPressed:     { opacity: 0.80, transform: [{ scale: 0.97 }] },
+  btnDanger:      { backgroundColor: colors.danger },
+  btnSuccess:     { backgroundColor: colors.success },
+  btnPrimary:     { backgroundColor: colors.primary },
+  btnCyan:        { backgroundColor: '#0891B2' },
+  btnPurple:      { backgroundColor: '#7C3AED' },
+  btnGray:        { backgroundColor: '#475569' },
+  actionIcon:     { fontSize: 28, marginBottom: 6 },
+  actionLabel:    { color: '#fff', fontWeight: '700', fontSize: 14 },
+  actionSub:      { color: 'rgba(255,255,255,0.70)', fontSize: 11, marginTop: 2 },
+
+  // ── FAB de SOS ────────────────────────────────────────────────
+  sosFab: {
     position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    backgroundColor: 'rgba(30,90,158,0.9)',
-    padding: 8,
-  },
-  mapHintText: { color: '#fff', textAlign: 'center', fontSize: 13 },
-  row: { flexDirection: 'row', gap: 8, marginBottom: spacing.md },
-  statCard: {
-    flex: 1,
-    backgroundColor: colors.card,
-    borderRadius: 12,
-    padding: 10,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  statLabel: { fontSize: 11, color: colors.muted },
-  statValue: { fontSize: 15, fontWeight: '700', marginTop: 4 },
-  sectionHead: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: colors.card,
-    padding: spacing.md,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    marginBottom: spacing.sm,
-  },
-  sectionTitle: { fontWeight: '600', fontSize: 15 },
-  sectionToggle: { color: colors.muted },
-  panel: {
-    backgroundColor: colors.card,
-    padding: spacing.md,
-    borderRadius: 12,
-    marginBottom: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  label: { fontSize: 13, color: colors.muted, marginBottom: 4 },
-  hint: { fontSize: 12, color: colors.muted, marginTop: 8 },
-  actions: { gap: 10 },
-  btnDanger: {
+    bottom: 24,
+    right: 20,
+    width: 64,
+    height: 64,
+    borderRadius: 32,
     backgroundColor: colors.danger,
-    padding: 16,
-    borderRadius: 12,
     alignItems: 'center',
+    justifyContent: 'center',
+    // Sombra roja llamativa pero no enorme
+    shadowColor: colors.danger,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.55,
+    shadowRadius: 10,
+    elevation: 10,
+    borderWidth: 3,
+    borderColor: '#FCA5A5',
   },
-  btnDangerText: { color: '#fff', fontWeight: '700', fontSize: 16 },
-  btnOk: {
-    backgroundColor: colors.success,
-    padding: 14,
-    borderRadius: 12,
-    alignItems: 'center',
+  sosFabPressed: {
+    transform: [{ scale: 0.90 }],
+    shadowOpacity: 0.75,
   },
-  btnOkText: { color: '#fff', fontWeight: '600' },
-  btnDisabled: { opacity: 0.6 },
+  sosFabIcon:  { fontSize: 20 },
+  sosFabLabel: { color: '#fff', fontSize: 11, fontWeight: '900', letterSpacing: 1.5, marginTop: 1 },
 });

@@ -15,7 +15,14 @@
           "androidGoogleMapsApiKey": "AIzaSyA98xNwZMAfNN0GHBUA_qu7jE66qK2JbMw"
         }
       ],
-      "@react-native-community/datetimepicker"
+      "@react-native-community/datetimepicker",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/icon.png",
+          "color": "#c62828"
+        }
+      ]
     ],
     "extra": {
       "eas": {
