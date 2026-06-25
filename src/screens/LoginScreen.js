@@ -34,11 +34,17 @@ export function LoginScreen({ navigation }) {
         Alert.alert('Acceso denegado', 'Cédula o contraseña incorrectos.');
         return;
       }
-      if (!user.vehiculo_id) {
-        Alert.alert('Sin vehículo', 'El usuario no tiene un vehículo asignado.');
+      // Soporta campo nuevo `vehiculos` (array) y legado `vehiculo_id` (string)
+      const vehiculoIds = Array.isArray(user.vehiculos) && user.vehiculos.length > 0
+        ? user.vehiculos
+        : user.vehiculo_id
+          ? [user.vehiculo_id]
+          : [];
+      if (vehiculoIds.length === 0) {
+        Alert.alert('Sin vehículo', 'El usuario no tiene vehículos asignados.');
         return;
       }
-      navigation.replace('Dashboard', { vehiculoId: user.vehiculo_id, userId: user.id });
+      navigation.replace('Dashboard', { vehiculoIds, userId: user.id });
     } catch (e) {
       console.error(e);
       Alert.alert('Error de conexión', 'Verifica tu conexión a internet.');
