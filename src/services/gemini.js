@@ -2,7 +2,8 @@
  * chatService.js — Groq API con contexto vehicular en vivo
  */
 
-const GROQ_API_KEY = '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';
+// ⚠️ PON TU CLAVE AQUÍ — no la subas a GitHub
+const GROQ_API_KEY = process.env.GROQ_API_KEY ?? '';
 
 const MODELS = [
   'llama-3.3-70b-versatile',
