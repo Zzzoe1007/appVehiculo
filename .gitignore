@@ -43,7 +43,4 @@ GoogleService-Info.plist
 
 # generated native folders
 /ios
-android/.gradle/
-android/app/build/
-android/build/
-android/hs_err_pid*.log
+/android
