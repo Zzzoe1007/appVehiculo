@@ -36,7 +36,6 @@ yarn-error.*
 
 # Claves y secretos — NUNCA subir a GitHub
 *serviceAccountKey*
-google-services.json
 GoogleService-Info.plist
 
 # typescript
@@ -44,4 +43,3 @@ GoogleService-Info.plist
 
 # generated native folders
 /ios
-/android
