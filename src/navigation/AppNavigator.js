@@ -8,6 +8,9 @@ import { RouteHistoryScreen } from '../screens/RouteHistoryScreen';
 import { RepostajesScreen } from '../screens/RepostajesScreen';
 import { ChatbotScreen } from '../screens/ChatbotScreen';
 import { EmergencyContactScreen } from '../screens/EmergencyContactScreen';
+import { AlertHistoryScreen } from '../screens/AlertHistoryScreen';
+import { ReportesScreen } from '../screens/ReportesScreen';
+import { MantenimientoScreen } from '../screens/MantenimientoScreen';
 import { colors } from '../theme';
 
 const Stack = createNativeStackNavigator();
@@ -61,6 +64,21 @@ export function AppNavigator() {
             title: 'Contacto de emergencia',
             headerStyle: { backgroundColor: '#B91C1C' },
           }}
+        />
+        <Stack.Screen
+          name="AlertHistory"
+          component={AlertHistoryScreen}
+          options={{ title: 'Historial de alertas' }}
+        />
+        <Stack.Screen
+          name="Reportes"
+          component={ReportesScreen}
+          options={{ title: 'Reporte del vehículo' }}
+        />
+        <Stack.Screen
+          name="Mantenimiento"
+          component={MantenimientoScreen}
+          options={{ title: 'Mantenimiento preventivo', headerStyle: { backgroundColor: '#065F46' } }}
         />
       </Stack.Navigator>
     </NavigationContainer>

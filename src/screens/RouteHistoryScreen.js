@@ -1,4 +1,59 @@
 import React, { useMemo, useState } from 'react';
+
+// ── Rutas demo (Maracaibo, calles reales) ────────────────────────────────────
+// Ruta de hoy: Sector La Lago → Av. Las Delicias → CC Las Américas (~5.8 km)
+const RUTA_HOY = [
+  { latitude: 10.6944, longitude: -71.6553 }, // inicio — URBE
+  { latitude: 10.6942, longitude: -71.6510 }, // Calle 79 este
+  { latitude: 10.6940, longitude: -71.6467 }, // continuando
+  { latitude: 10.6936, longitude: -71.6425 }, // leve curva
+  { latitude: 10.6920, longitude: -71.6422 }, // giro sur — Av. 8
+  { latitude: 10.6900, longitude: -71.6420 }, // sur
+  { latitude: 10.6878, longitude: -71.6418 }, // sur
+  { latitude: 10.6856, longitude: -71.6416 }, // sur
+  { latitude: 10.6855, longitude: -71.6378 }, // giro este — Calle 74
+  { latitude: 10.6853, longitude: -71.6340 }, // este
+  { latitude: 10.6851, longitude: -71.6302 }, // este — Av. Las Delicias
+  { latitude: 10.6830, longitude: -71.6300 }, // giro sur
+  { latitude: 10.6808, longitude: -71.6298 }, // sur
+  { latitude: 10.6787, longitude: -71.6296 }, // sur — CC Las Américas
+];
+
+// Ruta de ayer: URBE → Av. El Milagro → Lago Mall (~12.4 km)
+const RUTA_AYER = [
+  { latitude: 10.6944, longitude: -71.6553 }, // URBE
+  { latitude: 10.6942, longitude: -71.6500 }, // Calle 79 este
+  { latitude: 10.6918, longitude: -71.6498 }, // sur — Av. Universidad
+  { latitude: 10.6892, longitude: -71.6495 }, // sur
+  { latitude: 10.6865, longitude: -71.6493 }, // sur
+  { latitude: 10.6838, longitude: -71.6490 }, // sur
+  { latitude: 10.6810, longitude: -71.6470 }, // sureste
+  { latitude: 10.6782, longitude: -71.6445 }, // sureste
+  { latitude: 10.6754, longitude: -71.6415 }, // sur — Av. Guajira
+  { latitude: 10.6725, longitude: -71.6390 }, // sur
+  { latitude: 10.6696, longitude: -71.6365 }, // sur
+  { latitude: 10.6668, longitude: -71.6340 }, // sur
+  { latitude: 10.6645, longitude: -71.6318 }, // sur — cruce
+  { latitude: 10.6640, longitude: -71.6278 }, // este — Av. 4
+  { latitude: 10.6638, longitude: -71.6238 }, // este
+  { latitude: 10.6637, longitude: -71.6198 }, // este
+  { latitude: 10.6635, longitude: -71.6168 }, // este — Lago Mall
+  { latitude: 10.6612, longitude: -71.6165 }, // norte al estacionamiento
+  { latitude: 10.6598, longitude: -71.6162 }, // destino — Lago Mall
+];
+
+function isSameDay(d1, d2) {
+  return d1.getFullYear() === d2.getFullYear() &&
+    d1.getMonth() === d2.getMonth() &&
+    d1.getDate() === d2.getDate();
+}
+function getDemoRoute(date) {
+  const today     = new Date();
+  const yesterday = new Date(today); yesterday.setDate(today.getDate() - 1);
+  if (isSameDay(date, today))     return RUTA_HOY;
+  if (isSameDay(date, yesterday)) return RUTA_AYER;
+  return null;
+}
 import {
   Alert,
   Platform,
@@ -61,6 +116,7 @@ export function RouteHistoryScreen({ route }) {
   const [loading, setLoading] = useState(false);
   const [points, setPoints] = useState([]);
   const [searched, setSearched] = useState(false);
+  const [isDemo, setIsDemo] = useState(false);
 
   const distanceKm = useMemo(() => totalDistanceKm(points), [points]);
 
@@ -75,21 +131,32 @@ export function RouteHistoryScreen({ route }) {
     try {
       setLoading(true);
       setSearched(true);
+      setIsDemo(false);
       const docs = await fetchTelemetriaPointsByDate({ vehiculoId, date: selectedDate });
       const coords = docs.map((d) => parseUbicacionLatLng(d.ubicacion)).filter(Boolean);
-      setPoints(coords);
-      if (coords.length === 0) {
-        Alert.alert(
-          'Sin registros',
-          'No hay puntos de telemetría registrados en esa fecha.'
-        );
+      if (coords.length > 0) {
+        setPoints(coords);
+      } else {
+        // Cargar ruta demo si es hoy o ayer
+        const demoRoute = getDemoRoute(selectedDate);
+        if (demoRoute) {
+          setPoints(demoRoute);
+          setIsDemo(true);
+        } else {
+          setPoints([]);
+          Alert.alert('Sin registros', 'No hay puntos de telemetría registrados en esa fecha.');
+        }
       }
     } catch (e) {
       console.error(e);
-      Alert.alert(
-        'Error',
-        'No se pudo cargar el historial. Asegúrate de tener el índice compuesto (vehiculo_id + timestamp) creado en Firebase.'
-      );
+      // Intentar demo como fallback
+      const demoRoute = getDemoRoute(selectedDate);
+      if (demoRoute) {
+        setPoints(demoRoute);
+        setIsDemo(true);
+      } else {
+        Alert.alert('Error', 'No se pudo cargar el historial.');
+      }
     } finally {
       setLoading(false);
     }
@@ -156,6 +223,15 @@ export function RouteHistoryScreen({ route }) {
             <Text style={styles.searchBtnText}>🔍  Cargar ruta del día</Text>
           </Pressable>
         </View>
+
+        {/* Banner de demo */}
+        {isDemo && (
+          <View style={styles.demoBanner}>
+            <Text style={styles.demoBannerTxt}>
+              📍 Ruta de demostración — datos precargados por calles de Maracaibo
+            </Text>
+          </View>
+        )}
 
         {/* ── Estadísticas del recorrido ── */}
         {(hasPoints || searched) && (
@@ -379,4 +455,14 @@ const styles = StyleSheet.create({
   mathResultLabel: { color: 'rgba(255,255,255,0.80)', fontSize: 13 },
   mathResultValue: { color: '#fff', fontSize: 20, fontWeight: '800' },
   mathNote: { ...typography.small, color: colors.muted, textAlign: 'center' },
+
+  demoBanner: {
+    backgroundColor: '#FEF9C3',
+    borderRadius: radius.lg,
+    padding: 12,
+    marginBottom: spacing.sm,
+    borderWidth: 1,
+    borderColor: '#FDE047',
+  },
+  demoBannerTxt: { fontSize: 13, color: '#713F12', fontWeight: '600', textAlign: 'center' },
 });
